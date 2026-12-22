@@ -11,13 +11,28 @@ PCM audio straight to the user over RTC — there is no TTS step.
 """
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
-from agora_agent import Area, AsyncAgora
+from agora_agent import AsyncAgora
 from agora_agent.agentkit import Agent as AgoraAgent
 from agora_agent.agentkit.vendors import CustomLLM, DeepgramSTT, MiniMaxTTS
 
 logger = logging.getLogger("uvicorn.error")
+
+# Limits of the v3 API for RTC sessions.
+MAX_CHANNEL_NAME_BYTES = 64
+MAX_RTC_UID = 2147483647
+
+# v3 turn detection: voice activity detection for the start and end of speech.
+TURN_DETECTION: Dict[str, Any] = {
+    "speech_threshold": 0.5,
+    "start_of_speech": {
+        "type": "vad",
+        "interrupt_duration_ms": 160,
+        "prefix_padding_ms": 300,
+    },
+    "end_of_speech": {"type": "vad", "silence_duration_ms": 480},
+}
 
 AUDIO_AGENT_PROMPT = """You are a helpful AI assistant that responds with audio. \
 Keep responses brief and conversational."""
@@ -71,8 +86,8 @@ class Agent:
                 "CUSTOM_LLM_API_KEY is required when using a custom LLM endpoint"
             )
 
+        # The v3 Platform API routes by App ID, so no region is needed.
         self.client = AsyncAgora(
-            area=Area.US,
             app_id=self.app_id,
             app_certificate=self.app_certificate,
         )
@@ -85,7 +100,6 @@ class Agent:
         channel_name: str,
         agent_uid: int,
         user_uid: int,
-        output_audio_codec: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Start agent with Custom LLM vendor chain."""
         if not channel_name or not str(channel_name).strip():
@@ -94,6 +108,10 @@ class Agent:
             raise ValueError("agent_uid is required and cannot be empty")
         if user_uid <= 0:
             raise ValueError("user_uid is required and cannot be empty")
+        if len(str(channel_name).encode("utf-8")) > MAX_CHANNEL_NAME_BYTES:
+            raise ValueError(f"channel_name must be at most {MAX_CHANNEL_NAME_BYTES} bytes")
+        if agent_uid > MAX_RTC_UID or user_uid > MAX_RTC_UID:
+            raise ValueError(f"agent_uid and user_uid must be at most {MAX_RTC_UID}")
 
         # ============================================================
         # KEY DIFFERENCE: CustomLLM with output_modalities=["audio"]
@@ -109,7 +127,6 @@ class Agent:
             api_key=self.custom_llm_api_key,
             model=self.custom_llm_model,
             output_modalities=["audio"],
-            greeting_message=self.greeting,
             failure_message="Please wait a moment.",
             max_history=10,
         )
@@ -117,49 +134,19 @@ class Agent:
         # STT transcribes the user's speech into text for the LLM.
         stt = DeepgramSTT(model="nova-3", language="en")
 
-        # A TTS vendor is still configured because the agora-agents builder
-        # REQUIRES one in cascading mode — in BOTH 1.4 and 2.0 (it raises
-        # "TTS configuration is required" otherwise). It is effectively INERT: with
-        # output_modalities=["audio"] the LLM returns audio directly, so there
-        # is no text for the TTS to synthesize and Agora plays the endpoint's
-        # audio. We keep it only to satisfy the builder.
-        tts = MiniMaxTTS(model="speech_2_6_turbo", voice_id="English_captivating_female1")
-
-        parameters = {
-            "audio_scenario": "chorus",  # web client — ultra-low-latency chorus profile
-            "data_channel": "rtm",
-            "enable_error_message": True,
-            "enable_metrics": True,
-        }
-        if isinstance(output_audio_codec, str) and output_audio_codec.strip():
-            parameters["output_audio_codec"] = output_audio_codec.strip()
+        # A TTS vendor is still configured because a v3 cascaded pipeline
+        # REQUIRES one: the SDK raises "The agent is missing TTS" and the API
+        # returns 400 "agent.pipeline.tts: Field is required." without it. It is
+        # effectively INERT: with output_modalities=["audio"] the LLM returns
+        # audio directly, so there is no text for the TTS to synthesize and
+        # Agora plays the endpoint's audio. We keep it only to satisfy the API.
+        tts = MiniMaxTTS(model="speech-2.6-turbo", voice_id="English_captivating_female1")
 
         agora_agent = AgoraAgent(
             client=self.client,
             instructions=AUDIO_AGENT_PROMPT,
             greeting=self.greeting,
-            failure_message="Please wait a moment.",
-            max_history=50,
-            turn_detection={
-                "config": {
-                    "speech_threshold": 0.5,
-                    "start_of_speech": {
-                        "mode": "vad",
-                        "vad_config": {
-                            "interrupt_duration_ms": 160,
-                            "prefix_padding_ms": 300,
-                        },
-                    },
-                    "end_of_speech": {
-                        "mode": "vad",
-                        "vad_config": {
-                            "silence_duration_ms": 480,
-                        },
-                    },
-                },
-            },
-            advanced_features={"enable_rtm": True},
-            parameters=parameters,
+            turn_detection=TURN_DETECTION,
         )
 
         agora_agent = (
@@ -173,9 +160,9 @@ class Agent:
             channel=channel_name,
             agent_uid=str(agent_uid),
             remote_uids=[str(user_uid)],
-            enable_string_uid=False,
             idle_timeout=30,
-            expires_in=3600,
+            max_duration=3600,  # hard stop after one hour (seconds)
+            audio_scenario="chorus",  # web client: ultra-low-latency chorus profile
         )
 
         logger.info(
