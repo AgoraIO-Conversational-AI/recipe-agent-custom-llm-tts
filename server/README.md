@@ -15,8 +15,8 @@ own endpoint (the `llm/` server). Agora cloud calls that endpoint and plays the
 returned PCM audio directly over RTC — **no TTS is used**. STT (Deepgram) still
 transcribes the user's speech into text for the LLM.
 
-> `agent.py` still calls `.with_tts()` with an inert TTS vendor: the agora-agents
-> builder requires one in cascading mode (in both 1.4 and 2.0), but with `["audio"]`
+> `agent.py` still calls `.with_tts()` with an inert TTS vendor: a v3 cascaded
+> pipeline requires one, but with `["audio"]`
 > output it has nothing to synthesize and is never used.
 
 ## Run

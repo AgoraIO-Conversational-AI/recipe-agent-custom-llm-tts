@@ -12,8 +12,8 @@ AI recipes family, derived from the base `agent-quickstart-python` template via 
   `/audio`** (`server/src/llm.py`, OpenAI-compatible `POST /audio/chat/completions`
   returning transcript + base64 PCM16/16kHz audio). Uses
   `CustomLLM(output_modalities=["audio"])`; no TTS is *used* at runtime, but an
-  **inert TTS vendor is still configured** because the agora-agents builder requires
-  `.with_tts()` in cascading mode (1.4 and 2.0 alike). SDK: `agora-agents>=2.3.0`
+  **inert TTS vendor is still configured** because a v3 cascaded pipeline requires
+  a TTS stage (the SDK and the API both reject an agent without one). SDK: `agora-agents==3.0.0b1`, the v3 API
   (`import agora_agent`) — but `server/src/llm.py` itself stays free of it
   (provider-agnostic; the component a developer replaces). Because Agora cloud reaches
   `/audio` over the public internet, the whole backend is public, so the token
@@ -43,8 +43,8 @@ AI recipes family, derived from the base `agent-quickstart-python` template via 
 
 ## Anti-patterns
 
-- Do not REMOVE `.with_tts()` — the agora-agents builder (1.4 and 2.0 alike) raises
-  "TTS configuration is required" without it in cascading mode. The TTS is inert
+- Do not REMOVE `.with_tts()` — without it the SDK raises "The agent is missing TTS"
+  and the v3 API returns 400 "agent.pipeline.tts: Field is required." The TTS is inert
   (`output_modalities=["audio"]` means there is no text for it to synthesize);
   it exists only to satisfy the builder.
 - Do not drop the transcript chunk from the endpoint.

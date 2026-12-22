@@ -37,9 +37,8 @@ TTS is used — your endpoint's PCM plays straight to RTC. The transcript in eac
 response (`audio.transcript`) is stored as the agent's conversation context.
 
 > Note: `server/src/agent.py` still calls `.with_tts()` with an **inert** TTS
-> vendor. The agora-agents builder requires a TTS in cascading mode — in both 1.4
-> and 2.0 (it raises
-> "TTS configuration is required" otherwise); with `["audio"]` output there is no
+> vendor. A v3 cascaded pipeline requires a TTS stage (the SDK raises "The agent
+> is missing TTS" and the API returns 400 "agent.pipeline.tts: Field is required."); with `["audio"]` output there is no
 > text for it to synthesize, so it is never used.
 
 ## One process, two concerns
